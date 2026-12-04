@@ -15,7 +15,11 @@ jobs:
       - name: Extract Project ZIP
         run: |
           unzip -o Sam2jzAgent-Android-Project.zip
-          cp -r Sam2jzAgent/* .
+          PROJECT_DIR=$(find . -maxdepth 3 -name "build.gradle.kts" -exec dirname {} \; | head -n 1)
+          echo "Found project at: $PROJECT_DIR"
+          test -n "$PROJECT_DIR"
+          cp -r "$PROJECT_DIR"/* .
+          echo "PROJECT_ROOT=$PWD" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
