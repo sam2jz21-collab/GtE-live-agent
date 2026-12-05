@@ -27,18 +27,23 @@ jobs:
           # 1. Fix raw newline in AgentViewModel.kt
           vm = Path("app/src/main/java/com/sam2jz/agent/ui/AgentViewModel.kt")
           if vm.exists():
-              vm.write_text(
-                  vm.read_text(encoding="utf-8").replace('joinToString("\n")', 'joinToString("\\\\n")'),
-                  encoding="utf-8"
-              )
+              vm_raw = vm.read_text(encoding="utf-8")
+              vm_fixed = vm_raw.replace('joinToString("\n")', 'joinToString("\\\\n")')
+              vm.write_text(vm_fixed, encoding="utf-8")
+              print("PATCH 1 (AgentViewModel newline):", "CHANGED" if vm_fixed != vm_raw else "NO_MATCH")
+          else:
+              print("PATCH 1: AgentViewModel.kt not found")
 
-          # 2. Update default model ID from gemini-2.0-flash-exp to gemini-3.8-live across Kotlin files
+          # 2. Replace deprecated gemini-2.0-flash-exp with gemini-3.8-live
+          model_hits = 0
           for kt in Path("app/src").rglob("*.kt"):
               txt = kt.read_text(encoding="utf-8")
               if "gemini-2.0-flash-exp" in txt:
                   kt.write_text(txt.replace("gemini-2.0-flash-exp", "gemini-3.8-live"), encoding="utf-8")
+                  model_hits += 1
+          print(f"PATCH 2 (Model ID update): updated {model_hits} file(s)")
 
-          # 3. Add selectable tabs for gemini-2.0-flash-exp, gemini-3.8-live, and gemini-4-live + Red Hacker Theme
+          # 3. Patch MainActivity.kt with selectable model tabs + Hacker Red-on-Black Monospace Theme
           main_kt = Path("app/src/main/java/com/sam2jz/agent/MainActivity.kt")
           if main_kt.exists():
               src = main_kt.read_text(encoding="utf-8")
@@ -54,12 +59,13 @@ jobs:
                               return i + 1
                   return len(text)
 
-              # Locate model field and inject selectable tabs right after it
-              for kw in ["Live Multimodal Model", "gemini-3.8-live"]:
+              # Add selectable tabs for gemini-2.0-flash-exp, gemini-3.8-live, gemini-4-live
+              tabs_added = False
+              for kw in ["Live Multimodal Model", "gemini-3.8-live", "Save Configuration"]:
                   k_pos = src.find(kw)
                   if k_pos != -1:
                       tf_start = -1
-                      for candidate in ["OutlinedTextField(", "TextField("]:
+                      for candidate in ["OutlinedTextField(", "TextField(", "BasicTextField("]:
                           p = src.rfind(candidate, 0, k_pos)
                           if p != -1 and p > tf_start:
                               tf_start = p
@@ -67,37 +73,52 @@ jobs:
                           paren_idx = src.find("(", tf_start)
                           tf_end = find_balanced_end(src, paren_idx)
                           tf_block = src[tf_start:tf_end]
-                          val_match = re.search(r"\bvalue\s*=\s*([A-Za-z_][A-Za-z0-9_]*)", tf_block)
+                          val_match = re.search(r"\bvalue\s*=\s*([A-Za-z0-9_.\[\]]+)", tf_block)
+                          state_setup = ""
                           if val_match:
-                              var_name = val_match.group(1)
-                              target_expr = f"{var_name}.value" if f"{var_name}.value" in src else var_name
-                              tabs_ui = (
-                                  "\nandroidx.compose.foundation.layout.Row("
-                                  "modifier = androidx.compose.ui.Modifier.padding(top = androidx.compose.ui.unit.dp(6)), "
-                                  "horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(androidx.compose.ui.unit.dp(6))"
-                                  ") {\n"
-                                  '    listOf("gemini-2.0-flash-exp", "gemini-3.8-live", "gemini-4-live").forEach { modelTab ->\n'
-                                  f"        val selected = {target_expr} == modelTab\n"
-                                  "        androidx.compose.material3.Button(\n"
-                                  f"            onClick = {{ {target_expr} = modelTab }},\n"
-                                  "            colors = androidx.compose.material3.ButtonDefaults.buttonColors(\n"
-                                  "                containerColor = if (selected) androidx.compose.ui.graphics.Color(0xFFFF1A1A) else androidx.compose.ui.graphics.Color(0xFF140000),\n"
-                                  "                contentColor = if (selected) androidx.compose.ui.graphics.Color(0xFF000000) else androidx.compose.ui.graphics.Color(0xFFFF1A1A)\n"
-                                  "            )\n"
-                                  "        ) {\n"
-                                  "            androidx.compose.material3.Text(\n"
-                                  "                text = modelTab,\n"
-                                  "                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,\n"
-                                  "                maxLines = 1\n"
-                                  "            )\n"
-                                  "        }\n"
-                                  "    }\n"
-                                  "}\n"
-                              )
-                              src = src[:tf_end] + tabs_ui + src[tf_end:]
-                      break
+                              raw_expr = val_match.group(1).strip()
+                              if raw_expr.endswith(".value"):
+                                  target_expr = raw_expr
+                              elif re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", raw_expr):
+                                  target_expr = f"{raw_expr}.value" if f"{raw_expr}.value" in src else raw_expr
+                              else:
+                                  target_expr = "selectedModelTab"
+                                  state_setup = 'val selectedModelTab = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("gemini-3.8-live") }\n'
+                          else:
+                              target_expr = "selectedModelTab"
+                              state_setup = 'val selectedModelTab = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("gemini-3.8-live") }\n'
 
-              # Replace non-black named colors and hex colors with hacker red
+                          tabs_ui = (
+                              "\n" + state_setup +
+                              "androidx.compose.foundation.layout.Row("
+                              "modifier = androidx.compose.ui.Modifier.padding(top = androidx.compose.ui.unit.dp(6)), "
+                              "horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(androidx.compose.ui.unit.dp(6))"
+                              ") {\n"
+                              '    listOf("gemini-2.0-flash-exp", "gemini-3.8-live", "gemini-4-live").forEach { modelTab ->\n'
+                              f"        val isSel = {target_expr} == modelTab\n"
+                              "        androidx.compose.material3.Button(\n"
+                              f"            onClick = {{ {target_expr} = modelTab }},\n"
+                              "            colors = androidx.compose.material3.ButtonDefaults.buttonColors(\n"
+                              "                containerColor = if (isSel) androidx.compose.ui.graphics.Color(0xFFFF1A1A) else androidx.compose.ui.graphics.Color(0xFF140000),\n"
+                              "                contentColor = if (isSel) androidx.compose.ui.graphics.Color(0xFF000000) else androidx.compose.ui.graphics.Color(0xFFFF1A1A)\n"
+                              "            )\n"
+                              "        ) {\n"
+                              "            androidx.compose.material3.Text(\n"
+                              "                text = modelTab,\n"
+                              "                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,\n"
+                              "                maxLines = 1\n"
+                              "            )\n"
+                              "        }\n"
+                              "    }\n"
+                              "}\n"
+                          )
+                          src = src[:tf_end] + tabs_ui + src[tf_end:]
+                          tabs_added = True
+                          break
+
+              print("PATCH 3a (Model tabs):", "ADDED" if tabs_added else "SKIPPED")
+
+              # Replace non-black named colors and hex colors with red
               src = re.sub(
                   r"\bColor\.(?!Black\b|Transparent\b)[A-Za-z0-9_]+\b",
                   "Color(0xFFFF1A1A)",
@@ -170,6 +191,7 @@ jobs:
           """
 
               m_idx = src.find("MaterialTheme(")
+              theme_patched = False
               if m_idx != -1:
                   end_idx = find_balanced_end(src, m_idx + len("MaterialTheme"))
                   src = (
@@ -177,11 +199,11 @@ jobs:
                       + "MaterialTheme(colorScheme = Sam2jzHackerDarkScheme, typography = Sam2jzHackerTypography)"
                       + src[end_idx:]
                   )
+                  theme_patched = True
 
               src = src + "\n" + hacker_theme_block
               main_kt.write_text(src, encoding="utf-8")
-
-          print("Patched build successfully.")
+              print("PATCH 3b (MaterialTheme):", "PATCHED" if theme_patched else "NO_MATERIAL_THEME")
           EOF
 
           echo "PROJECT_ROOT=$PWD" >> "$GITHUB_ENV"
