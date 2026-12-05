@@ -32,25 +32,78 @@ jobs:
                   encoding="utf-8"
               )
 
-          # 2. Replace deprecated gemini-2.0-flash-exp with gemini-3.8-live
+          # 2. Update default model ID from gemini-2.0-flash-exp to gemini-3.8-live across Kotlin files
           for kt in Path("app/src").rglob("*.kt"):
               txt = kt.read_text(encoding="utf-8")
               if "gemini-2.0-flash-exp" in txt:
                   kt.write_text(txt.replace("gemini-2.0-flash-exp", "gemini-3.8-live"), encoding="utf-8")
 
-          # 3. Force Red-on-Black Hacker Monospace Theme across MainActivity.kt
+          # 3. Add selectable tabs for gemini-2.0-flash-exp, gemini-3.8-live, and gemini-4-live + Red Hacker Theme
           main_kt = Path("app/src/main/java/com/sam2jz/agent/MainActivity.kt")
           if main_kt.exists():
               src = main_kt.read_text(encoding="utf-8")
 
-              # Replace named colors except Black and Transparent with red
+              def find_balanced_end(text, open_paren_idx):
+                  depth = 0
+                  for i in range(open_paren_idx, len(text)):
+                      if text[i] == "(":
+                          depth += 1
+                      elif text[i] == ")":
+                          depth -= 1
+                          if depth == 0:
+                              return i + 1
+                  return len(text)
+
+              # Locate model field and inject selectable tabs right after it
+              for kw in ["Live Multimodal Model", "gemini-3.8-live"]:
+                  k_pos = src.find(kw)
+                  if k_pos != -1:
+                      tf_start = -1
+                      for candidate in ["OutlinedTextField(", "TextField("]:
+                          p = src.rfind(candidate, 0, k_pos)
+                          if p != -1 and p > tf_start:
+                              tf_start = p
+                      if tf_start != -1:
+                          paren_idx = src.find("(", tf_start)
+                          tf_end = find_balanced_end(src, paren_idx)
+                          tf_block = src[tf_start:tf_end]
+                          val_match = re.search(r"\bvalue\s*=\s*([A-Za-z_][A-Za-z0-9_]*)", tf_block)
+                          if val_match:
+                              var_name = val_match.group(1)
+                              target_expr = f"{var_name}.value" if f"{var_name}.value" in src else var_name
+                              tabs_ui = (
+                                  "\nandroidx.compose.foundation.layout.Row("
+                                  "modifier = androidx.compose.ui.Modifier.padding(top = androidx.compose.ui.unit.dp(6)), "
+                                  "horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(androidx.compose.ui.unit.dp(6))"
+                                  ") {\n"
+                                  '    listOf("gemini-2.0-flash-exp", "gemini-3.8-live", "gemini-4-live").forEach { modelTab ->\n'
+                                  f"        val selected = {target_expr} == modelTab\n"
+                                  "        androidx.compose.material3.Button(\n"
+                                  f"            onClick = {{ {target_expr} = modelTab }},\n"
+                                  "            colors = androidx.compose.material3.ButtonDefaults.buttonColors(\n"
+                                  "                containerColor = if (selected) androidx.compose.ui.graphics.Color(0xFFFF1A1A) else androidx.compose.ui.graphics.Color(0xFF140000),\n"
+                                  "                contentColor = if (selected) androidx.compose.ui.graphics.Color(0xFF000000) else androidx.compose.ui.graphics.Color(0xFFFF1A1A)\n"
+                                  "            )\n"
+                                  "        ) {\n"
+                                  "            androidx.compose.material3.Text(\n"
+                                  "                text = modelTab,\n"
+                                  "                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,\n"
+                                  "                maxLines = 1\n"
+                                  "            )\n"
+                                  "        }\n"
+                                  "    }\n"
+                                  "}\n"
+                              )
+                              src = src[:tf_end] + tabs_ui + src[tf_end:]
+                      break
+
+              # Replace non-black named colors and hex colors with hacker red
               src = re.sub(
                   r"\bColor\.(?!Black\b|Transparent\b)[A-Za-z0-9_]+\b",
                   "Color(0xFFFF1A1A)",
                   src
               )
 
-              # Replace hex Color(0x...) except pure black / transparent with red
               def fix_hex_color(match):
                   hex_val = match.group(1).upper()
                   if hex_val in ("00000000", "FF000000", "000000", "000"):
@@ -58,8 +111,6 @@ jobs:
                   return "Color(0xFFFF1A1A)"
 
               src = re.sub(r"\bColor\(0x([0-9A-Fa-f]{3,8})\)", fix_hex_color, src)
-
-              # Force monospace font on any explicit fontFamily argument
               src = re.sub(
                   r"fontFamily\s*=\s*[^\s,)]+",
                   "fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace",
@@ -118,19 +169,9 @@ jobs:
           }
           """
 
-              # Replace existing MaterialTheme(...) call arguments cleanly
               m_idx = src.find("MaterialTheme(")
               if m_idx != -1:
-                  depth = 0
-                  end_idx = m_idx
-                  for i in range(m_idx + len("MaterialTheme"), len(src)):
-                      if src[i] == "(":
-                          depth += 1
-                      elif src[i] == ")":
-                          depth -= 1
-                          if depth == 0:
-                              end_idx = i + 1
-                              break
+                  end_idx = find_balanced_end(src, m_idx + len("MaterialTheme"))
                   src = (
                       src[:m_idx]
                       + "MaterialTheme(colorScheme = Sam2jzHackerDarkScheme, typography = Sam2jzHackerTypography)"
