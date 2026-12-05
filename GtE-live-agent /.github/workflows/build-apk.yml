@@ -1,29 +1,156 @@
 name: Build Installable Android APK
+
 on:
   workflow_dispatch:
   push:
     branches: [ "**" ]
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-      - name: Extract Project ZIP
+
+      - name: Extract and Patch Project
         run: |
           unzip -o Sam2jzAgent-Android-Project.zip
           PROJECT_DIR=$(find . -maxdepth 3 -name "build.gradle.kts" -exec dirname {} \; | head -n 1)
           echo "Found project at: $PROJECT_DIR"
           test -n "$PROJECT_DIR"
           cp -r "$PROJECT_DIR"/* .
+
+          python3 - << 'EOF'
+          import re
+          from pathlib import Path
+
+          # 1. Fix raw newline in AgentViewModel.kt
+          vm = Path("app/src/main/java/com/sam2jz/agent/ui/AgentViewModel.kt")
+          if vm.exists():
+              vm.write_text(
+                  vm.read_text(encoding="utf-8").replace('joinToString("\n")', 'joinToString("\\\\n")'),
+                  encoding="utf-8"
+              )
+
+          # 2. Replace deprecated gemini-2.0-flash-exp with gemini-3.8-live
+          for kt in Path("app/src").rglob("*.kt"):
+              txt = kt.read_text(encoding="utf-8")
+              if "gemini-2.0-flash-exp" in txt:
+                  kt.write_text(txt.replace("gemini-2.0-flash-exp", "gemini-3.8-live"), encoding="utf-8")
+
+          # 3. Force Red-on-Black Hacker Monospace Theme across MainActivity.kt
+          main_kt = Path("app/src/main/java/com/sam2jz/agent/MainActivity.kt")
+          if main_kt.exists():
+              src = main_kt.read_text(encoding="utf-8")
+
+              # Replace named colors except Black and Transparent with red
+              src = re.sub(
+                  r"\bColor\.(?!Black\b|Transparent\b)[A-Za-z0-9_]+\b",
+                  "Color(0xFFFF1A1A)",
+                  src
+              )
+
+              # Replace hex Color(0x...) except pure black / transparent with red
+              def fix_hex_color(match):
+                  hex_val = match.group(1).upper()
+                  if hex_val in ("00000000", "FF000000", "000000", "000"):
+                      return match.group(0)
+                  return "Color(0xFFFF1A1A)"
+
+              src = re.sub(r"\bColor\(0x([0-9A-Fa-f]{3,8})\)", fix_hex_color, src)
+
+              # Force monospace font on any explicit fontFamily argument
+              src = re.sub(
+                  r"fontFamily\s*=\s*[^\s,)]+",
+                  "fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace",
+                  src
+              )
+
+              hacker_theme_block = """
+          private val Sam2jzHackerDarkScheme = androidx.compose.material3.darkColorScheme(
+              primary = androidx.compose.ui.graphics.Color(0xFFFF1A1A),
+              onPrimary = androidx.compose.ui.graphics.Color(0xFF000000),
+              primaryContainer = androidx.compose.ui.graphics.Color(0xFF2A0000),
+              onPrimaryContainer = androidx.compose.ui.graphics.Color(0xFFFF1A1A),
+              secondary = androidx.compose.ui.graphics.Color(0xFFCC0000),
+              onSecondary = androidx.compose.ui.graphics.Color(0xFF000000),
+              secondaryContainer = androidx.compose.ui.graphics.Color(0xFF1F0000),
+              onSecondaryContainer = androidx.compose.ui.graphics.Color(0xFFFF1A1A),
+              tertiary = androidx.compose.ui.graphics.Color(0xFFFF3333),
+              onTertiary = androidx.compose.ui.graphics.Color(0xFF000000),
+              background = androidx.compose.ui.graphics.Color(0xFF000000),
+              onBackground = androidx.compose.ui.graphics.Color(0xFFFF1A1A),
+              surface = androidx.compose.ui.graphics.Color(0xFF000000),
+              onSurface = androidx.compose.ui.graphics.Color(0xFFFF1A1A),
+              surfaceVariant = androidx.compose.ui.graphics.Color(0xFF140000),
+              onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFFF1A1A),
+              surfaceContainerLowest = androidx.compose.ui.graphics.Color(0xFF000000),
+              surfaceContainerLow = androidx.compose.ui.graphics.Color(0xFF080000),
+              surfaceContainer = androidx.compose.ui.graphics.Color(0xFF0F0000),
+              surfaceContainerHigh = androidx.compose.ui.graphics.Color(0xFF170000),
+              surfaceContainerHighest = androidx.compose.ui.graphics.Color(0xFF200000),
+              outline = androidx.compose.ui.graphics.Color(0xFF990000),
+              outlineVariant = androidx.compose.ui.graphics.Color(0xFF4D0000),
+              error = androidx.compose.ui.graphics.Color(0xFFFF1A1A),
+              onError = androidx.compose.ui.graphics.Color(0xFF000000)
+          )
+
+          private val Sam2jzHackerTypography = androidx.compose.material3.Typography().run {
+              val mono = androidx.compose.ui.text.font.FontFamily.Monospace
+              val red = androidx.compose.ui.graphics.Color(0xFFFF1A1A)
+              copy(
+                  displayLarge = displayLarge.copy(fontFamily = mono, color = red),
+                  displayMedium = displayMedium.copy(fontFamily = mono, color = red),
+                  displaySmall = displaySmall.copy(fontFamily = mono, color = red),
+                  headlineLarge = headlineLarge.copy(fontFamily = mono, color = red),
+                  headlineMedium = headlineMedium.copy(fontFamily = mono, color = red),
+                  headlineSmall = headlineSmall.copy(fontFamily = mono, color = red),
+                  titleLarge = titleLarge.copy(fontFamily = mono, color = red),
+                  titleMedium = titleMedium.copy(fontFamily = mono, color = red),
+                  titleSmall = titleSmall.copy(fontFamily = mono, color = red),
+                  bodyLarge = bodyLarge.copy(fontFamily = mono, color = red),
+                  bodyMedium = bodyMedium.copy(fontFamily = mono, color = red),
+                  bodySmall = bodySmall.copy(fontFamily = mono, color = red),
+                  labelLarge = labelLarge.copy(fontFamily = mono, color = red),
+                  labelMedium = labelMedium.copy(fontFamily = mono, color = red),
+                  labelSmall = labelSmall.copy(fontFamily = mono, color = red)
+              )
+          }
+          """
+
+              # Replace existing MaterialTheme(...) call arguments cleanly
+              m_idx = src.find("MaterialTheme(")
+              if m_idx != -1:
+                  depth = 0
+                  end_idx = m_idx
+                  for i in range(m_idx + len("MaterialTheme"), len(src)):
+                      if src[i] == "(":
+                          depth += 1
+                      elif src[i] == ")":
+                          depth -= 1
+                          if depth == 0:
+                              end_idx = i + 1
+                              break
+                  src = (
+                      src[:m_idx]
+                      + "MaterialTheme(colorScheme = Sam2jzHackerDarkScheme, typography = Sam2jzHackerTypography)"
+                      + src[end_idx:]
+                  )
+
+              src = src + "\n" + hacker_theme_block
+              main_kt.write_text(src, encoding="utf-8")
+
+          print("Patched build successfully.")
+          EOF
+
           echo "PROJECT_ROOT=$PWD" >> "$GITHUB_ENV"
-          echo "--- AgentViewModel.kt lines 150-168 ---"
-          nl -ba app/src/main/java/com/sam2jz/agent/ui/AgentViewModel.kt | sed -n '150,168p'
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
       - name: Configure Android SDK
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -34,9 +161,11 @@ jobs:
           SDKMANAGER=$(find "$SDK_ROOT" -name "sdkmanager" -type f 2>/dev/null | head -n 1)
           if [ -n "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
-        fi
-    - name: Build Debug APK
+          fi
+
+      - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
+
       - name: Upload Installable APK
         uses: actions/upload-artifact@v4
         with:
