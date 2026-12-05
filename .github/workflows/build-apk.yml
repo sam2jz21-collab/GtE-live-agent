@@ -17,7 +17,15 @@ jobs:
           PROJECT_DIR=$(find . -maxdepth 3 -name "build.gradle.kts" -exec dirname {} \; | head -n 1)
           echo "Found project at: $PROJECT_DIR"
           test -n "$PROJECT_DIR"
-          cp -r "$PROJECT_DIR"/* .
+          cp -r "$PROJECT_DIR"/* . 
+              python3 -c '
+from pathlib import Path
+p = Path("app/src/main/java/com/sam2jz/agent/ui/AgentViewModel.kt")
+lines = p.read_text(encoding="utf-8").splitlines()
+lines[157] = "        val transcript = _logs.value.joinToString(\"\\n\") { \"${it.sender}: ${it.text}\" }"
+lines[158] = ""
+p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+'
           echo "PROJECT_ROOT=$PWD" >> "$GITHUB_ENV"
           echo "--- AgentViewModel.kt lines 150-168 ---"
           nl -ba app/src/main/java/com/sam2jz/agent/ui/AgentViewModel.kt | sed -n '150,168p'
